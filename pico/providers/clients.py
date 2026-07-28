@@ -351,11 +351,36 @@ class OpenAICompatibleModelClient:
 
 
 def _extract_anthropic_text(data):
+    # 1. 标准 Anthropic Messages 格式：content[{type:"text", text:"..."}]
     for item in data.get("content", []):
         if isinstance(item, dict) and item.get("type") == "text":
             text = item.get("text")
             if isinstance(text, str) and text:
                 return text
+
+    # 2. 有些兼容后端直接把 text 放在 content[0] 里，没有 type 字段
+    content = data.get("content", [])
+    if isinstance(content, list) and len(content) == 1:
+        item = content[0]
+        if isinstance(item, dict):
+            text = item.get("text")
+            if isinstance(text, str) and text:
+                return text
+
+    # 3. 顶层直接有 text / content 字符串字段
+    for key in ("text", "content", "output_text", "message"):
+        value = data.get(key)
+        if isinstance(value, str) and value.strip():
+            return value.strip()
+
+    # 4. OpenAI-compatible 格式：choices[0].message.content
+    choices = data.get("choices", [])
+    if choices:
+        message = choices[0].get("message", {})
+        text = message.get("content")
+        if isinstance(text, str) and text:
+            return text
+
     return ""
 
 
@@ -438,4 +463,9 @@ class AnthropicCompatibleModelClient:
         text = _extract_anthropic_text(data)
         if text:
             return text
-        raise RuntimeError("Anthropic-compatible error: could not extract text from response")
+        # 把响应中前 300 个字符带上，方便定位格式变化
+        preview = body_text[:300] if len(body_text) > 300 else body_text
+        raise RuntimeError(
+            "Anthropic-compatible error: could not extract text from response. "
+            f"Response preview: {preview}"
+        )
